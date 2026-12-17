@@ -55,7 +55,7 @@ export function favoriteView(row) {
   const unavailable = !row || row.unavailable === true || (!('unavailable' in row) && !row.title);
   if (unavailable) return { id, unavailable: true, title: '该物品暂不可用', detail: '审核或状态变化期间不展示内容；收藏已保留，可取消收藏。' };
   const price = row.price === null || row.price === undefined || row.price === '' ? null : Number(row.price);
-  const amount = price === null || Number.isNaN(price) ? '' : '¥ ' + price.toFixed(2);
+  const amount = price === null || Number.isNaN(price) ? '' : '积分 ' + price.toFixed(2);
   return { id, unavailable: false, title: row.title || '', detail: [amount, row.status || ''].filter(Boolean).join(' · ') };
 }
 

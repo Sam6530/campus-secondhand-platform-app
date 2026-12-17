@@ -52,9 +52,9 @@ public class NotificationDelivery {
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }
-        var row = p("id", outboxId, "u", userId, "c", MarketService.clip(content, 1000), "t", MarketService.now());
+        var row = p("id", outboxId, "target", eventKey, "u", userId, "c", MarketService.clip(content, 1000), "t", MarketService.now());
         try {
-            db.exec("insert into notification_outbox(id,user_id,content,created_at,status,attempts) values(#{p.id},#{p.u},#{p.c},#{p.t},'PENDING',0)",
+            db.exec("insert into notification_outbox(id,user_id,content,created_at,status,attempts,target) values(#{p.id},#{p.u},#{p.c},#{p.t},'PENDING',0,#{p.target})",
                     row);
         } catch (org.springframework.dao.DataIntegrityViolationException e) {
             // 同一事件在同一事务内重复登记：说明调用方没有区分处置事件，按冲突处理而不吞掉业务事实。
