@@ -63,6 +63,27 @@ public class CommunityController {
         return service.inbox(session.uid(r));
     }
 
+    @GetMapping("/notifications/item-page/{id}")
+    Object itemPage(@PathVariable String id, HttpServletRequest r) {
+        return db.one("select count(*) as prior_count from items i join items target on target.id=#{p.id} "
+                + "where target.seller_id=#{p.u} and i.seller_id=target.seller_id "
+                + "and (i.created_at>target.created_at or (i.created_at=target.created_at and i.id>target.id))",
+                p("u", session.uid(r), "id", id));
+    }
+
+    @PostMapping("/notifications/{id}/read")
+    Object read(@PathVariable String id, HttpServletRequest r) {
+        db.exec("update notifications set seen=1 where user_id=#{p.u} and id=#{p.id}",
+                p("u", session.uid(r), "id", id));
+        return p("ok", true);
+    }
+
+    @PostMapping("/sensitive/check")
+    Object check(@RequestBody Map<String,Object> body, HttpServletRequest r) {
+        session.uid(r);
+        return p("matches", SensitiveWords.find(MarketService.text(body, "content", 6000)));
+    }
+
     @GetMapping("/notifications")
     Object notifications(HttpServletRequest r) {
         String uid = session.uid(r);
@@ -73,7 +94,7 @@ public class CommunityController {
         } catch (RuntimeException e) {
             org.slf4j.LoggerFactory.getLogger(CommunityController.class).warn("补投通知失败：{}", e.getMessage());
         }
-        return db.list("select * from notifications where user_id=#{p.u} order by created_at desc limit 100",
+        return db.list("select n.*,o.target from notifications n left join notification_outbox o on o.id=n.id and o.user_id=n.user_id where n.user_id=#{p.u} order by n.created_at desc limit 100",
                 p("u", uid));
     }
 }

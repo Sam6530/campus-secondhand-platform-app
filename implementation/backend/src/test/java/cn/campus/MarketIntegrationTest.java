@@ -62,8 +62,32 @@ class MarketIntegrationTest {
         return service.action(who, s(o, "id"), action, p("reason", "测试动作说明", "declared", true), id());
     }
 
+    java.math.BigDecimal points(String uid) {
+        return new java.math.BigDecimal(s(service.account(uid), "points"));
+    }
+
+    @Test
+    void creditsReservedOnceAndReturnedOnRejection() {
+        var i = fresh();
+        var before = points(buyer());
+        var key = id();
+        var o = buy(i, buyer(), key);
+        buy(i, buyer(), key);
+        assertEquals(before.subtract(new java.math.BigDecimal("25.00")), points(buyer()));
+        act(seller(), o, "reject");
+        assertEquals(before, points(buyer()));
+    }
+
+    @Test
+    void sensitiveWordCheck() {
+        assertEquals(java.util.List.of("代考"), SensitiveWords.find("代 考、代-考"));
+        assertThrows(ApiError.class, () -> SensitiveWords.validate("刷单返利"));
+        assertEquals("考研教材", SensitiveWords.validate("考研教材"));
+    }
+
     @Test
     void closedLoopAndImmutableSnapshot() {
+        var sellerBefore = points(seller());
         var i = fresh();
         var o = buy(i, buyer(), id());
         assertThrows(ApiError.class, () -> act(admin(), o, "confirm"));
@@ -76,6 +100,7 @@ class MarketIntegrationTest {
         assertEquals("已成交", s(service.item(s(i, "id"), false), "status"));
         assertEquals(0, db.list("select * from reservations where item_id=#{p.i}", p("i", i.get("id"))).size());
         assertEquals("25.00", done.get("price").toString());
+        assertEquals(sellerBefore.add(new java.math.BigDecimal("25.00")), points(seller()));
         assertThrows(ApiError.class, () -> act(buyer(), o, "confirm"));
     }
 

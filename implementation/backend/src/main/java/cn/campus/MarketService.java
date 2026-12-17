@@ -106,7 +106,7 @@ public class MarketService {
     }
 
     Map<String, Object> publicUser(Map<String, Object> u) {
-        return p("id", u.get("id"), "nickname", u.get("nickname"), "username", u.get("username"), "role", u.get("role"),
+        return p("points", u.get("points"), "id", u.get("id"), "nickname", u.get("nickname"), "username", u.get("username"), "role", u.get("role"),
                 "verified", u.get("verified"), "restricted", u.get("restricted"));
     }
 
@@ -307,14 +307,16 @@ public class MarketService {
         eligible(uid);
         String title = text(b, "title", 120), desc = text(b, "description", 5000), category = text(b, "category", 30),
                 image = text(b, "image_id", 40);
+        SensitiveWords.validate(title);
+        SensitiveWords.validate(desc);
         require(CATEGORIES.contains(category), "分类无效。");
         BigDecimal price;
         try {
             price = new BigDecimal(s(b, "price")).setScale(2, java.math.RoundingMode.UNNECESSARY);
         } catch (Exception e) {
-            throw new ApiError("价格必须是最多两位小数的正数。");
+            throw new ApiError("积分必须是最多两位小数的正数。");
         }
-        require(price.signum() > 0 && price.compareTo(new BigDecimal("9999999999.99")) <= 0, "价格超出范围。");
+        require(price.signum() > 0 && price.compareTo(new BigDecimal("9999999999.99")) <= 0, "积分超出范围。");
         var asset = db.one("select * from assets where id=#{p.id} and owner_id=#{p.u} and kind='ITEM'",
                 p("id", image, "u", uid));
         require(asset != null, "请先上传本人的物品图片。");
@@ -437,9 +439,11 @@ public class MarketService {
         require(!uid.equals(s(i, "seller_id")), "不能购买本人物品。");
         require(available(i), "物品已不可交易。");
         require(s(b, "version").equals(String.valueOf(n(i, "version"))), "物品版本发生变化，请重新查看确认。");
+        require(db.exec("update accounts set points=points-#{p.cost} where id=#{p.u} and points>=#{p.cost}",
+                p("cost", i.get("price"), "u", uid)) == 1, "可用积分不足，无法下单。");
         String oid = id();
         var seller = account(s(i, "seller_id"));
-        db.exec("insert into orders(id,item_id,buyer_id,seller_id,title,description,price,image_id,buyer_name,seller_name,item_version,stage,created_at) values(#{p.id},#{p.i},#{p.b},#{p.s},#{p.title},#{p.d},#{p.price},#{p.image},#{p.bn},#{p.sn},#{p.v},'待卖方确认',#{p.t})",
+        db.exec("insert into orders(id,item_id,buyer_id,seller_id,title,description,price,image_id,buyer_name,seller_name,item_version,stage,points_held,created_at) values(#{p.id},#{p.i},#{p.b},#{p.s},#{p.title},#{p.d},#{p.price},#{p.image},#{p.bn},#{p.sn},#{p.v},'待卖方确认',1,#{p.t})",
                 p("id", oid, "i", iid, "b", uid, "s", i.get("seller_id"), "title", i.get("title"), "d",
                         i.get("description"), "price", i.get("price"), "image", i.get("image_id"), "bn",
                         account(uid).get("nickname"), "sn", seller.get("nickname"), "v", i.get("version"), "t", now()));
@@ -459,6 +463,12 @@ public class MarketService {
         db.exec("update orders set stage=#{p.s},reason=#{p.r},completed_at=#{p.t,jdbcType=VARCHAR} where id=#{p.id}",
                 p("s", stage, "r", orderReason, "t", stage.equals("已完成") ? now() : null, "id", oid));
         if (!ACTIVE.contains(stage)) {
+            // Only V7 orders with a reserved balance can settle. Claim it once in this transaction.
+            if (db.exec("update orders set points_held=0 where id=#{p.id} and points_held=1", p("id", oid)) == 1) {
+                Object recipient = o.get(stage.equals("已完成") ? "seller_id" : "buyer_id");
+                require(db.exec("update accounts set points=points+#{p.cost} where id=#{p.u}",
+                        p("cost", o.get("price"), "u", recipient)) == 1, "积分结算失败。");
+            }
             db.exec("delete from reservations where item_id=#{p.i} and order_id=#{p.o}", p("i", iid, "o", oid));
             db.exec("update items set status=#{p.s} where id=#{p.id}",
                     p("s", stage.equals("已完成") ? "已成交" : stage.equals("已异常终止") ? "交易异常终止" : "在售", "id", iid));
@@ -589,7 +599,7 @@ public class MarketService {
             throw new ApiError("评分应为 1—5。");
         }
         require(score >= 1 && score <= 5, "评分应为 1—5。");
-        String content = text(b, "content", 1000);
+        String content = SensitiveWords.validate(text(b, "content", 1000));
         require(!ImageGuard.contact(content), "评价不能包含联系方式（手机号、邮箱或社交账号），评价可能公开展示。");
         db.exec("insert into reviews(id,order_id,author_id,target_id,score,content,created_at) values(#{p.id},#{p.o},#{p.u},#{p.target},#{p.s},#{p.c},#{p.t})",
                 p("id", id(), "o", oid, "u", uid, "target",
@@ -806,9 +816,10 @@ public class MarketService {
             var i = item(obj, true);
             other = itemPeer(uid, obj, buyer, i, true);
         }
+        String messageId = id();
         db.exec("insert into messages(id,context_type,context_id,sender_id,receiver_id,content,created_at) values(#{p.id},#{p.ty},#{p.i},#{p.u},#{p.o},#{p.c},#{p.t})",
-                p("id", id(), "ty", type, "i", obj, "u", uid, "o", other, "c", text(b, "content", 1500), "t", now()));
-        notify("message:" + id(), other, "收到一条新消息。");
+                p("id", messageId, "ty", type, "i", obj, "u", uid, "o", other, "c", SensitiveWords.validate(text(b, "content", 1500)), "t", now()));
+        notify("message:" + type + ":" + obj + ":" + uid + ":" + messageId, other, "收到一条新消息。");
         afterCommit();
     }
 
@@ -898,7 +909,7 @@ public class MarketService {
         return p("sales", p("count", count, "amount", amount),
                 "items", db.one("select count(*) as count from items", p()), "reports",
                 db.one("select count(*) as count from reports", p()), "basis",
-                "成交按完成时刻筛选：[开始, 结束)，按解析后的时间精确比较；金额按订单快照汇总；发布/举报数量为累计值。");
+                "成交按完成时刻筛选：[开始, 结束)，按解析后的时间精确比较；积分按订单快照汇总；发布/举报数量为累计值。");
     }
 
     /**
@@ -1018,7 +1029,7 @@ public class MarketService {
                 // factId（每次都不同），不能用品主或物品标识作键；同一事件的投递重试复用该记录。
                 String factId = (String) fact(uid, actor, "ITEM", obj, "核实归属", "允许重新提交", n(i, "relist_allowed"), 1,
                         n(i, "version"), reason).get("id");
-                notify("relist:" + factId, s(i, "seller_id"), "物品归属已核实，可修改后重新提交审核。");
+                notify("relist:" + obj + ":" + factId, s(i, "seller_id"), "物品归属已核实，可修改后重新提交审核。");
             }
             case "dispute" -> {
                 var hint = db.one("select * from disputes where id=#{p.id}", p("id", obj));
@@ -1052,8 +1063,8 @@ public class MarketService {
                         + "。完整说明请到“我的订单”该订单的履约争议查看。";
                 // 争议只结案一次（上面的条件更新保证）；事件键是争议标识本身，双方各自一条，
                 // 同一争议的重复通知登记或投递重试都落到同一条待投递记录，不会重复发送。
-                notify("dispute-closed:" + obj, s(o, "buyer_id"), msg);
-                notify("dispute-closed:" + obj, s(o, "seller_id"), msg);
+                notify("dispute-closed:" + oid + ":" + obj, s(o, "buyer_id"), msg);
+                notify("dispute-closed:" + oid + ":" + obj, s(o, "seller_id"), msg);
             }
             case "report" -> {
                 var r = db.one("select * from reports where id=#{p.id} for update", p("id", obj));
@@ -1065,7 +1076,7 @@ public class MarketService {
                 // factId（每次都不同）；同一事件的投递重试复用该记录，不重复通知。
                 String factId = (String) fact(uid, actor, "REPORT", obj, "举报处置", "已处理", s(r, "status"), "已处理",
                         null, reason).get("id");
-                notify("report-result:" + factId, s(r, "author_id"), "举报处理结果：" + reason);
+                notify("report-result:" + obj + ":" + factId, s(r, "author_id"), "举报处理结果：" + reason);
             }
             case "review" -> {
                 var r = db.one("select * from reviews where id=#{p.id} for update", p("id", obj));
