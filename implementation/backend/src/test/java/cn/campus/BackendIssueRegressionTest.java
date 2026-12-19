@@ -126,6 +126,18 @@ class BackendIssueRegressionTest {
         return names;
     }
 
+    @Test
+    void newAccountCreditsAndAdminOnlyChecks() throws Exception {
+        String user = s(service.register(p("username", "zero_" + id().substring(0,8),
+                "password", "TestPass123!", "nickname", "积分测试")), "id");
+        assertEquals("0.00", s(service.account(user), "points"));
+        mvc.perform(post("/api/credits/demo").session(sessionOf(user)).header("X-CSRF-Token","csrf-" + user)
+                .contentType("application/json").content("{\"amount\":\"12.50\"}")).andExpect(status().isOk());
+        assertEquals("12.50", s(service.account(user), "points"));
+        mvc.perform(post("/api/sensitive/check").session(sessionOf(user)).header("X-CSRF-Token","csrf-" + user)
+                .contentType("application/json").content("{\"content\":\"test\"}")).andExpect(status().isForbidden());
+    }
+
     MockHttpSession session(String name) {
         var s = new MockHttpSession();
         s.setAttribute("uid", uid(name));
@@ -198,7 +210,7 @@ class BackendIssueRegressionTest {
     void migrationsV3ToV7AppliedWithRevisionColumns() {
         var versions = db.list("select version as v from schema_migrations order by version", p()).stream()
                 .map(r -> n(r, "v")).toList();
-        assertEquals(List.of(1, 2, 3, 4, 5, 6, 7), versions);
+        assertEquals(List.of(1, 2, 3, 4, 5, 6, 7, 8), versions);
         // 版本列存在（空表聚合也为 0 行，故用 H2 元数据确认列）
         assertTrue(jdbc.queryForObject("select count(*) from information_schema.columns where lower(table_name) in ('disputes','deliveries') and lower(column_name)='revision'",
                 Integer.class) == 2, "争议与交付登记应有版本列");

@@ -79,10 +79,21 @@ class MarketIntegrationTest {
     }
 
     @Test
+    void buyerReopensSellerReplyFromInbox() {
+        String itemId = s(fresh(), "id");
+        service.message(buyer(), "ITEM", itemId, "", p("content", "请问还在吗"));
+        service.message(seller(), "ITEM", itemId, buyer(), p("content", "在的"));
+        var first = service.inbox(buyer()).get(0);
+        assertEquals(itemId, first.get("context_id"));
+        assertEquals(2, service.messages(buyer(), "ITEM", itemId, s(first,"peer_id")).size());
+        assertThrows(ApiError.class, () -> service.messages(buyer(), "ITEM", itemId, uid("buyer2")));
+    }
+
+    @Test
     void sensitiveWordCheck() {
-        assertEquals(java.util.List.of("代考"), SensitiveWords.find("代 考、代-考"));
-        assertThrows(ApiError.class, () -> SensitiveWords.validate("刷单返利"));
-        assertEquals("考研教材", SensitiveWords.validate("考研教材"));
+        assertEquals(java.util.List.of("代考"), SensitiveWords.find(db, "代 考、代-考"));
+        assertThrows(ApiError.class, () -> SensitiveWords.validate(db, "刷单返利"));
+        assertEquals("考研教材", SensitiveWords.validate(db, "考研教材"));
     }
 
     @Test

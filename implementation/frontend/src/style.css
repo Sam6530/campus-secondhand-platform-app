@@ -2,3 +2,9 @@
 .item-image{display:block}.item-card{display:flex;flex-direction:column}.item-card .actions{margin-top:auto}.description.clip{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;max-height:7.9em}.detail{border-top:1px dashed var(--border);margin-top:16px;padding-top:12px}.identity button.tag{border:0;cursor:pointer}.detail .log strong .tag{margin-left:8px}.search.chat-compose{align-items:flex-end}.chat-compose textarea{flex:1;min-width:0;min-height:3.4em;max-height:10em;resize:vertical;line-height:1.5}.evidence-title{font-size:14px;margin:14px 0 6px;color:#506457}.evidence-list{margin:0 0 10px;padding-left:22px}.evidence-list>li{margin:8px 0}.evidence-list .evidence{margin:6px 0 0}.card.unavailable strong{color:#7a6a4f}.card.unavailable{background:#faf7f0;border-style:dashed}
 .unread-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#e32739;box-shadow:0 0 0 1px white;margin:0 5px;vertical-align:super}
 .notice-link{display:block;width:100%;text-align:left;overflow-wrap:anywhere;white-space:normal}
+
+.word-tools{max-width:760px;margin:20px auto}
+.word-tools form{display:flex;align-items:flex-end;gap:12px;margin:18px 0;flex-wrap:wrap}
+.word-tools label{display:grid;gap:8px;flex:1;min-width:180px}
+.word-tools textarea{min-height:96px;width:100%}
+.demo-qr{display:block;width:156px;margin:8px auto}

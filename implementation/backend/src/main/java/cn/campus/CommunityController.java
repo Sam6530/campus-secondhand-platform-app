@@ -78,10 +78,36 @@ public class CommunityController {
         return p("ok", true);
     }
 
+    @PostMapping("/sensitive/terms")
+    Object term(@RequestBody Map<String,Object> body, HttpServletRequest r) {
+        service.admin(session.uid(r));
+        String term = SensitiveWords.normalize(MarketService.text(body, "term", 60));
+        MarketService.require(!term.isBlank() && term.length() <= 60, "请输入有效词条。");
+        if (Boolean.TRUE.equals(body.get("remove")))
+            db.exec("delete from sensitive_terms where term=#{p.t}", p("t", term));
+        else
+            try {
+                db.exec("insert into sensitive_terms(term) values(#{p.t})", p("t", term));
+            } catch (org.springframework.dao.DuplicateKeyException e) {
+                throw new ApiError("词条已存在。");
+            }
+        return p("ok", true);
+    }
+
+    @PostMapping("/credits/demo")
+    Object recharge(@RequestBody Map<String,Object> body, HttpServletRequest r) {
+        String uid = session.uid(r);
+        String amount = MarketService.s(body,"amount");
+        MarketService.require(amount.matches("[1-9][0-9]{0,5}([.][0-9]{1,2})?|0[.](0[1-9]|[1-9][0-9]?)"), "请输入 0.01 至 999999.99 积分。");
+        MarketService.require(db.exec("update accounts set points=points+#{p.amount} where id=#{p.u} and restricted=0",
+                p("amount", new java.math.BigDecimal(amount), "u", uid))==1, "账户受限，无法充值。");
+        return p("ok", true);
+    }
+
     @PostMapping("/sensitive/check")
     Object check(@RequestBody Map<String,Object> body, HttpServletRequest r) {
-        session.uid(r);
-        return p("matches", SensitiveWords.find(MarketService.text(body, "content", 6000)));
+        service.admin(session.uid(r));
+        return p("matches", SensitiveWords.find(db, MarketService.text(body, "content", 6000)));
     }
 
     @GetMapping("/notifications")

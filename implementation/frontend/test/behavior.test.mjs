@@ -511,7 +511,7 @@ await test('#17 评价入口区分未加载、未评价与已评价，未加载�
   assert.ok(src.includes("reviewState(o)==='pending'"), '入口只在已加载且未评价时显示');
   assert.ok(!src.includes('!hasReviewed(o)'), '不再把未加载当作未评价');
   assert.ok(src.includes('await loadDetails(o,actor)'), '未知状态先加载订单详情');
-  assert.ok(src.includes('评价状态加载中'), '未知状态显示加载入口而不是评价入口');
+  assert.ok(!src.includes('评价状态加载中') && src.includes('@click="review(o)">评价交易'), '点击评价时先检查资格');
   assert.ok(src.includes("if(step()!=='form')"), '加载后仍无法确认时不打开表单');
 });
 

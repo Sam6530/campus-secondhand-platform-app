@@ -106,7 +106,7 @@ public class MarketService {
     }
 
     Map<String, Object> publicUser(Map<String, Object> u) {
-        return p("points", u.get("points"), "id", u.get("id"), "nickname", u.get("nickname"), "username", u.get("username"), "role", u.get("role"),
+        return p("restriction_reason", u.get("restriction_reason"), "points", u.get("points"), "id", u.get("id"), "nickname", u.get("nickname"), "username", u.get("username"), "role", u.get("role"),
                 "verified", u.get("verified"), "restricted", u.get("restricted"));
     }
 
@@ -188,6 +188,12 @@ public class MarketService {
     }
 
     /** 业务事务内登记通知；提交后由独立事务投递。 */
+    void notifyAdmins(String event, String content) {
+        for (var a : db.list("select id from accounts where role='ADMIN'", p()))
+            notify(event, s(a, "id"), content);
+        afterCommit();
+    }
+
     void notify(String eventKey, String uid, String content) {
         notices.enqueue(eventKey, uid, content);
     }
@@ -307,8 +313,8 @@ public class MarketService {
         eligible(uid);
         String title = text(b, "title", 120), desc = text(b, "description", 5000), category = text(b, "category", 30),
                 image = text(b, "image_id", 40);
-        SensitiveWords.validate(title);
-        SensitiveWords.validate(desc);
+        SensitiveWords.validate(db, title);
+        SensitiveWords.validate(db, desc);
         require(CATEGORIES.contains(category), "分类无效。");
         BigDecimal price;
         try {
@@ -363,6 +369,7 @@ public class MarketService {
                     p("id", id(), "u", uid, "k", keyOf(key), "op", operation, "h", payloadHash, "i", itemId, "v", version,
                             "t", now()));
         }
+        notifyAdmins("admin-item:" + itemId + ":" + version, "有新物品待审核：" + title);
         fact(uid, s(account(uid), "nickname"), "ITEM", itemId, iid == null ? "发布物品" : "修改物品",
                 iid == null ? "创建待审版本" : "新版本待审", before, "待审/v" + version, version, "版本 " + version);
         return item(itemId, false);
@@ -396,6 +403,7 @@ public class MarketService {
         db.exec("insert into verifications(id,user_id,student_no,real_name,asset_id,status,created_at) values(#{p.id},#{p.u},#{p.s},#{p.n},#{p.a},'待审',#{p.t})",
                 p("id", vid, "u", uid, "s", student, "n", name, "a", asset, "t", now()));
         audit(uid, "提交认证", uid, "");
+        notifyAdmins("admin-verify:" + vid, "有新的校园认证申请待审核。");
     }
 
     public List<Map<String, Object>> verifications(String uid) {
@@ -599,7 +607,7 @@ public class MarketService {
             throw new ApiError("评分应为 1—5。");
         }
         require(score >= 1 && score <= 5, "评分应为 1—5。");
-        String content = SensitiveWords.validate(text(b, "content", 1000));
+        String content = SensitiveWords.validate(db, text(b, "content", 1000));
         require(!ImageGuard.contact(content), "评价不能包含联系方式（手机号、邮箱或社交账号），评价可能公开展示。");
         db.exec("insert into reviews(id,order_id,author_id,target_id,score,content,created_at) values(#{p.id},#{p.o},#{p.u},#{p.target},#{p.s},#{p.c},#{p.t})",
                 p("id", id(), "o", oid, "u", uid, "target",
@@ -753,7 +761,7 @@ public class MarketService {
             require(!given.isBlank() && !uid.equals(given), "请选择咨询对象。");
             inquirer = given;
         } else {
-            require(given.isBlank() || given.equals(uid), "不能访问他人的咨询会话。");
+            require(given.isBlank() || given.equals(uid) || given.equals(seller), "不能访问他人的咨询会话。");
             inquirer = uid;
         }
         // 会话是否存在：按咨询人 inquirer 与物主之间的真实记录判定；键必须带咨询人（不能只用 context_id）。
@@ -818,7 +826,7 @@ public class MarketService {
         }
         String messageId = id();
         db.exec("insert into messages(id,context_type,context_id,sender_id,receiver_id,content,created_at) values(#{p.id},#{p.ty},#{p.i},#{p.u},#{p.o},#{p.c},#{p.t})",
-                p("id", messageId, "ty", type, "i", obj, "u", uid, "o", other, "c", SensitiveWords.validate(text(b, "content", 1500)), "t", now()));
+                p("id", messageId, "ty", type, "i", obj, "u", uid, "o", other, "c", SensitiveWords.validate(db, text(b, "content", 1500)), "t", now()));
         notify("message:" + type + ":" + obj + ":" + uid + ":" + messageId, other, "收到一条新消息。");
         afterCommit();
     }
@@ -826,7 +834,10 @@ public class MarketService {
     public List<Map<String, Object>> inbox(String uid) {
         account(uid);
         return db.list(
-                "select distinct m.context_type,m.context_id,case when m.sender_id=#{p.u} then m.receiver_id else m.sender_id end as peer_id from messages m where sender_id=#{p.u} or receiver_id=#{p.u}",
+                "select context_type,context_id,peer_id,max(created_at) as latest from "
+                + "(select context_type,context_id,created_at,case when sender_id=#{p.u} then receiver_id else sender_id end as peer_id "
+                + "from messages where sender_id=#{p.u} or receiver_id=#{p.u}) chats "
+                + "group by context_type,context_id,peer_id order by latest desc,context_id,peer_id",
                 p("u", uid));
     }
 
@@ -839,7 +850,7 @@ public class MarketService {
     public Map<String, Object> dashboard(String uid) {
         admin(uid);
         audit(uid, "查看管理台", "dashboard", "审核治理范围");
-        return p("items", db.list(
+        return p("terms", db.list("select term from sensitive_terms order by term", p()), "items", db.list(
                 "select i.*,a.nickname as seller_name from items i join accounts a on a.id=i.seller_id order by i.created_at desc",
                 p()), "verifications",
                 db.list("select v.*,a.nickname from verifications v join accounts a on a.id=v.user_id order by v.created_at desc",
@@ -1016,7 +1027,7 @@ public class MarketService {
                 require(!s(u, "role").equals("ADMIN"), "不能通过此入口限制管理员。");
                 int nowValue = Boolean.TRUE.equals(b.get("restricted")) ? 1 : 0;
                 int before = n(u, "restricted");
-                db.exec("update accounts set restricted=#{p.r} where id=#{p.id}", p("r", nowValue, "id", obj));
+                db.exec("update accounts set restricted=#{p.r},restriction_reason=#{p.reason} where id=#{p.id}", p("reason", nowValue==1 ? reason : "", "r", nowValue, "id", obj));
                 String factId = (String) fact(uid, actor, "ACCOUNT", obj, "账户限制开关",
                         nowValue == 1 ? "已限制" : "已恢复", before, nowValue, null, reason).get("id");
                 notify("restrict:" + factId, obj, reason);
