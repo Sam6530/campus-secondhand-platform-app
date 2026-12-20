@@ -63,6 +63,53 @@ public class CommunityController {
         return service.inbox(session.uid(r));
     }
 
+    @GetMapping("/notifications/item-page/{id}")
+    Object itemPage(@PathVariable String id, HttpServletRequest r) {
+        return db.one("select count(*) as prior_count from items i join items target on target.id=#{p.id} "
+                + "where target.seller_id=#{p.u} and i.seller_id=target.seller_id "
+                + "and (i.created_at>target.created_at or (i.created_at=target.created_at and i.id>target.id))",
+                p("u", session.uid(r), "id", id));
+    }
+
+    @PostMapping("/notifications/{id}/read")
+    Object read(@PathVariable String id, HttpServletRequest r) {
+        db.exec("update notifications set seen=1 where user_id=#{p.u} and id=#{p.id}",
+                p("u", session.uid(r), "id", id));
+        return p("ok", true);
+    }
+
+    @PostMapping("/sensitive/terms")
+    Object term(@RequestBody Map<String,Object> body, HttpServletRequest r) {
+        service.admin(session.uid(r));
+        String term = SensitiveWords.normalize(MarketService.text(body, "term", 60));
+        MarketService.require(!term.isBlank() && term.length() <= 60, "请输入有效词条。");
+        if (Boolean.TRUE.equals(body.get("remove")))
+            db.exec("delete from sensitive_terms where term=#{p.t}", p("t", term));
+        else
+            try {
+                db.exec("insert into sensitive_terms(term) values(#{p.t})", p("t", term));
+            } catch (org.springframework.dao.DuplicateKeyException e) {
+                throw new ApiError("词条已存在。");
+            }
+        return p("ok", true);
+    }
+
+    @PostMapping("/credits/demo")
+    Object recharge(@RequestBody Map<String,Object> body, HttpServletRequest r) {
+        String uid = session.uid(r);
+        String amount = MarketService.s(body,"amount");
+        MarketService.require(amount.matches("[1-9][0-9]{0,5}([.][0-9]{1,2})?|0[.](0[1-9]|[1-9][0-9]?)"), "请输入 0.01 至 999999.99 积分。");
+        MarketService.require(db.exec("update accounts set points=points+#{p.amount} where id=#{p.u} and restricted=0",
+                p("amount", new java.math.BigDecimal(amount), "u", uid))==1, "账户受限，无法充值。");
+        return p("ok", true);
+    }
+
+    @PostMapping("/sensitive/check")
+    Object check(@RequestBody Map<String,Object> body, HttpServletRequest r) {
+        service.admin(session.uid(r));
+        return p("matches", SensitiveWords.find(db, MarketService.text(body, "content", 6000)));
+    }
+
     @GetMapping("/notifications")
     Object notifications(HttpServletRequest r) {
         String uid = session.uid(r);
@@ -73,7 +120,7 @@ public class CommunityController {
         } catch (RuntimeException e) {
             org.slf4j.LoggerFactory.getLogger(CommunityController.class).warn("补投通知失败：{}", e.getMessage());
         }
-        return db.list("select * from notifications where user_id=#{p.u} order by created_at desc limit 100",
+        return db.list("select n.*,o.target from notifications n left join notification_outbox o on o.id=n.id and o.user_id=n.user_id where n.user_id=#{p.u} order by n.created_at desc limit 100",
                 p("u", uid));
     }
 }

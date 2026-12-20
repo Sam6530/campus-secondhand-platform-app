@@ -189,7 +189,7 @@ await test('#12 收藏不可访问条目显示“暂不可用”占位，可访�
   const shown = favoriteView({ id: 'item-2', unavailable: false, title: '台灯', price: '25.5', status: '在售' });
   assert.equal(shown.unavailable, false);
   assert.equal(shown.title, '台灯');
-  assert.equal(shown.detail, '¥ 25.50 · 在售');
+  assert.equal(shown.detail, '积分 25.50 · 在售');
   assert.equal(favoriteView({ id: 'legacy', title: '旧后端可访问', price: null, status: '在售' }).unavailable, false, '旧后端无字段但有标题→可访问');
   assert.equal(favoriteView({ id: 'legacy2', price: '1.00', status: '在售' }).unavailable, true, '缺标题→不可用');
   assert.equal(favoriteView(null).unavailable, true);
@@ -304,8 +304,8 @@ await test('#11 统计只提交合法时间，统一毫秒 UTC；非法不请求
 
 await test('发布校验与后端一致；提交体字段固定', () => {
   assert.equal(priceError('19.9'), '');
-  assert.equal(priceError('19.999'), '价格必须是最多两位小数的正数。');
-  assert.equal(priceError('0'), '价格超出范围。');
+  assert.equal(priceError('19.999'), '积分必须是最多两位小数的正数。');
+  assert.equal(priceError('0'), '积分超出范围。');
   const ok = { title: '书', category: '教材书籍', description: '描述', price: '10', image_id: 'a1' };
   assert.equal(itemError(ok), '');
   assert.deepEqual(Object.keys(itemBody(ok)).sort(), ['category', 'description', 'image_id', 'price', 'title']);
@@ -511,7 +511,7 @@ await test('#17 评价入口区分未加载、未评价与已评价，未加载�
   assert.ok(src.includes("reviewState(o)==='pending'"), '入口只在已加载且未评价时显示');
   assert.ok(!src.includes('!hasReviewed(o)'), '不再把未加载当作未评价');
   assert.ok(src.includes('await loadDetails(o,actor)'), '未知状态先加载订单详情');
-  assert.ok(src.includes('评价状态加载中'), '未知状态显示加载入口而不是评价入口');
+  assert.ok(!src.includes('评价状态加载中') && src.includes('@click="review(o)">评价交易'), '点击评价时先检查资格');
   assert.ok(src.includes("if(step()!=='form')"), '加载后仍无法确认时不打开表单');
 });
 

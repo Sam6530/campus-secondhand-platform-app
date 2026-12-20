@@ -34,7 +34,7 @@ public class SeedData implements ApplicationRunner {
         String seller = "";
         for (String name : new String[] { "admin", "seller", "buyer", "buyer2" }) {
             String uid = id();
-            db.exec("insert into accounts(id,username,password_hash,nickname,role,verified,restricted,created_at) values(#{p.id},#{p.u},#{p.p},#{p.n},#{p.r},1,0,#{p.t})",
+            db.exec("insert into accounts(id,username,password_hash,nickname,role,verified,restricted,points,created_at) values(#{p.id},#{p.u},#{p.p},#{p.n},#{p.r},1,0,1000,#{p.t})",
                     p("id", uid, "u", name, "p",
                             new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder().encode("Campus123!"),
                             "n", switch (name) {

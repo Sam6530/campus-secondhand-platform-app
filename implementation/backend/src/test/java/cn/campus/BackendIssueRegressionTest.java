@@ -126,6 +126,18 @@ class BackendIssueRegressionTest {
         return names;
     }
 
+    @Test
+    void newAccountCreditsAndAdminOnlyChecks() throws Exception {
+        String user = s(service.register(p("username", "zero_" + id().substring(0,8),
+                "password", "TestPass123!", "nickname", "积分测试")), "id");
+        assertEquals("0.00", s(service.account(user), "points"));
+        mvc.perform(post("/api/credits/demo").session(sessionOf(user)).header("X-CSRF-Token","csrf-" + user)
+                .contentType("application/json").content("{\"amount\":\"12.50\"}")).andExpect(status().isOk());
+        assertEquals("12.50", s(service.account(user), "points"));
+        mvc.perform(post("/api/sensitive/check").session(sessionOf(user)).header("X-CSRF-Token","csrf-" + user)
+                .contentType("application/json").content("{\"content\":\"test\"}")).andExpect(status().isForbidden());
+    }
+
     MockHttpSession session(String name) {
         var s = new MockHttpSession();
         s.setAttribute("uid", uid(name));
@@ -195,10 +207,10 @@ class BackendIssueRegressionTest {
 
     @Test
     @Order(1)
-    void migrationsV3ToV6AppliedWithRevisionColumns() {
+    void migrationsV3ToV7AppliedWithRevisionColumns() {
         var versions = db.list("select version as v from schema_migrations order by version", p()).stream()
                 .map(r -> n(r, "v")).toList();
-        assertEquals(List.of(1, 2, 3, 4, 5, 6), versions);
+        assertEquals(List.of(1, 2, 3, 4, 5, 6, 7, 8), versions);
         // 版本列存在（空表聚合也为 0 行，故用 H2 元数据确认列）
         assertTrue(jdbc.queryForObject("select count(*) from information_schema.columns where lower(table_name) in ('disputes','deliveries') and lower(column_name)='revision'",
                 Integer.class) == 2, "争议与交付登记应有版本列");
@@ -969,6 +981,15 @@ class BackendIssueRegressionTest {
         var body = om.readTree(mvc.perform(get("/api/notifications").session(session("buyer")))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
         assertTrue(body.isArray());
+        var notice = db.one("select id,seen from notifications where content=#{p.c}", p("c", pending));
+        String noticeId = s(notice, "id");
+        assertEquals(0, n(notice, "seen"));
+        for (String actor : List.of("seller", "buyer")) {
+            mvc.perform(post("/api/notifications/" + noticeId + "/read").session(session(actor))
+                    .header("X-CSRF-Token", "csrf-" + actor)).andExpect(status().isOk());
+            assertEquals(actor.equals("buyer") ? 1 : 0, n(db.one(
+                    "select seen from notifications where id=#{p.id}", p("id", noticeId)), "seen"));
+        }
         assertEquals(1, TestStoreSpy.notificationInsertsOf(pending),
                 "GET /api/notifications 必须在真实控制器内补投待发送记录，而不是被吞掉的空指针");
         assertEquals(0, ((Number) db.one("select count(*) as c from notification_outbox where status<>'SENT' and content=#{p.c}",

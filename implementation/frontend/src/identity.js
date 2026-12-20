@@ -3,9 +3,9 @@ export const CATEGORIES = ['教材书籍', '数码配件', '宿舍生活', '运�
 
 export function priceError(v) {
   const s = String(v == null ? '' : v).trim();
-  if (!/^\d+(\.\d{1,2})?$/.test(s)) return '价格必须是最多两位小数的正数。';
+  if (!/^\d+(\.\d{1,2})?$/.test(s)) return '积分必须是最多两位小数的正数。';
   const n = Number(s);
-  if (!(n > 0) || n > 9999999999.99) return '价格超出范围。';
+  if (!(n > 0) || n > 9999999999.99) return '积分超出范围。';
   return '';
 }
 
