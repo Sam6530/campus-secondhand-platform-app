@@ -17,7 +17,7 @@ if($Stop) {
         Stop-OwnedProcesses (Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json)
         Remove-Item -LiteralPath $statePath
     }
-    Write-Host '已停止本项目启动的前后端进程。MySQL数据保留。'
+    Write-Host '已停止本项目启动的前端、后端和通知进程。MySQL数据保留。'
     exit 0
 }
 $configPath=Join-Path $projectRoot '.env.local'
@@ -42,6 +42,7 @@ New-Item -ItemType Directory -Path $runDir -Force | Out-Null
 $entries=@()
 try {
     $env:SERVER_PORT=[string]$backendPort
+    $env:NOTIFICATION_MODE='external'
     $backend=Start-Process -FilePath $javaExe -ArgumentList '-Dfile.encoding=UTF-8','-Xmx512m','-jar','target/campus-resale-backend.jar' -WorkingDirectory (Join-Path $PSScriptRoot 'backend') -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $runDir 'backend.log') -RedirectStandardError (Join-Path $runDir 'backend-error.log')
     $entries+=@{processId=$backend.Id;started=$backend.StartTime.ToUniversalTime().ToString('o')}
     $ready=$false
@@ -56,6 +57,10 @@ try {
         Start-Sleep -Milliseconds 500
     }
     if(-not $ready){throw '后端启动超时，请检查数据库地址和implementation/.run日志。'}
+    $env:NOTIFICATION_MODE='worker'
+    $worker=Start-Process -FilePath $javaExe -ArgumentList '-Dfile.encoding=UTF-8','-Xmx256m','-jar','target/campus-resale-backend.jar' -WorkingDirectory (Join-Path $PSScriptRoot 'backend') -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $runDir 'notification.log') -RedirectStandardError (Join-Path $runDir 'notification-error.log')
+    $entries+=@{processId=$worker.Id;started=$worker.StartTime.ToUniversalTime().ToString('o')}
+    Remove-Item Env:NOTIFICATION_MODE
     $env:API_PROXY_TARGET="http://127.0.0.1:$backendPort"
     $env:FRONTEND_PORT=[string]$frontendPort
     $env:FRONTEND_HOST='0.0.0.0'
@@ -68,6 +73,7 @@ try {
         try {Invoke-WebRequest "http://127.0.0.1:$frontendPort" -UseBasicParsing -TimeoutSec 1 | Out-Null;$ready=$true;break}catch{Start-Sleep -Milliseconds 300}
     }
     if(-not $ready){throw '前端启动超时。'}
+    if($worker.HasExited){Write-Warning '通知服务未启动，请查看 .run/notification.log。交易仍可使用。'}
     $entries | ConvertTo-Json | Set-Content -LiteralPath $statePath -Encoding UTF8
     Write-Host "运行地址：http://127.0.0.1:${frontendPort}；组员可访问http://本机局域网IP:$frontendPort"
     if(-not $NoBrowser){Start-Process "http://127.0.0.1:$frontendPort"}

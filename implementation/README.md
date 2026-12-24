@@ -10,10 +10,10 @@
 | 目录/文件 | 真实状态 | 负责 |
 |---|---|---|
 | `backend/` | V3后端：cn.campus入口、交易与治理数据、V1—V6升级及回归测试 | B |
-| `backend/src/main/java/cn/campus/`中C的六个文件 | AdminBootstrap、AdminController、AuthController、CommunityController、SeedData、SessionSupport保持原样 | C |
+| `backend/src/main/java/cn/campus/`中C的六个文件 | AdminBootstrap、AdminController、AuthController、CommunityController、SeedData、SessionSupport | C |
 | `frontend/` | V3前端：Vue 3、Vite、JavaScript页面及浏览器侧回归 | A |
 | `build.ps1` | 构建后端并校验`target/campus-resale-backend.jar`；找不到Maven时明确报错 | B |
-| `run-local.ps1`、`start.cmd`、`stop.cmd` | 读取仓库根目录`.env.local`，启动后端jar与前端`serve.mjs`；需已构建前端`dist` | A/B |
+| `run-local.ps1`、`start.cmd`、`stop.cmd` | 读取仓库根目录`.env.local`，启动主服务、通知进程与前端`serve.mjs`；需已构建前端`dist` | A/B |
 | `Dockerfile`、`compose.yml`、`.env.example`、`.dockerignore` | 容器构建与服务编排配套 | B |
 
 后端运行见[backend/README.md](backend/README.md)，接口约定见[接口与关键设计](../documents/design/接口与关键设计.md)，当前修复与验证见[V3问题修复与复验记录](../documents/testing/V3问题修复与复验记录.md)。
@@ -92,3 +92,24 @@ powershell -ExecutionPolicy Bypass -File implementation\build.ps1
 ## 本地启动补充
 
 复制implementation/.env.local.example为仓库根目录.env.local并填写数据库及初始管理员；容器使用implementation/.env，二者用途不同。先在implementation/frontend运行npm ci及npm run build，再运行implementation/build.ps1，最后双击implementation/start.cmd。前端serve.mjs由Node运行，静态资源来自dist，/api同源代理到后端。单独启动前端时可使用implementation/scripts/start-frontend.cmd。
+
+## 独立通知服务
+
+主服务在交易事务中把通知写入 notification_outbox。独立通知进程默认每隔 2 秒检查待发和失败记录，锁定后重新检查状态，在同一事务中写入收件箱并标记为 SENT。两个进程共享 MySQL。通知进程停机时，交易可以继续，通知会延迟到达。数据库故障仍会影响交易。
+
+### 启动与检查
+
+- Windows 本地启动沿用上面的构建步骤。start.cmd 启动主服务、通知服务和前端，默认访问 http://127.0.0.1:5173 。通知日志见 .run/notification.log，stop.cmd 停止这三个进程。
+- 容器启动时，在 implementation 目录按 .env.example 配置 .env，执行 docker compose up -d --build，再用 docker compose ps 查看四个服务。浏览器访问 http://127.0.0.1:18080 ，前端将 /api 请求转给主服务。两种启动方式默认占用同一个 18080 端口，请选用一种。
+- 两种方式均使用同一个后端 JAR。主服务设置 NOTIFICATION_MODE=external，通知服务设置 NOTIFICATION_MODE=worker，轮询间隔由 NOTIFICATION_POLL_MS 控制。单独运行 JAR 且未设置模式时，仍在进程内投递。
+
+### 复验通知补发
+
+1. 在测试环境执行 docker compose stop notification，保留前端、主服务和数据库运行。
+2. 使用已认证且积分充足的买家下单，由卖家接单并登记交付，再由买家确认收货。检查订单状态和积分结算，打开收件箱时新通知应仍未出现。
+3. 执行 docker compose start notification，等待几个轮询周期后刷新收件箱。核对每个事件的收件人及通知条数，再重启通知服务，确认已送达的通知没有重复出现。
+4. 可执行 docker compose logs --tail 50 notification 查看日志，在测试库执行下面的查询核对队列状态。
+
+```sql
+SELECT status, COUNT(*) AS total FROM notification_outbox GROUP BY status;
+```

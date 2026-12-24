@@ -201,6 +201,7 @@ public class MarketService {
     void afterCommit() {
         if (!TransactionSynchronizationManager.isSynchronizationActive())
             throw new IllegalStateException("通知必须在业务事务内登记。");
+        if (notices.external()) return;
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {

@@ -113,9 +113,9 @@ public class CommunityController {
     @GetMapping("/notifications")
     Object notifications(HttpServletRequest r) {
         String uid = session.uid(r);
-        // 先补投此前投递失败的待发送记录；失败只影响通知，不改变已成立的业务结果。
+        // 独立服务模式只读取收件箱，不等待投递。
         // 经构造注入的 NotificationDelivery 调用（不经 MarketService 代理壳字段，也不被空指针悄悄跳过）。
-        try {
+        if (!notices.external()) try {
             notices.deliverPending();
         } catch (RuntimeException e) {
             org.slf4j.LoggerFactory.getLogger(CommunityController.class).warn("补投通知失败：{}", e.getMessage());

@@ -20,7 +20,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 因此投递失败只回滚该次投递，不会撤销已成立的业务结果；业务 SQL 异常发生在业务事务内，
  * 由调用方照常抛出并整体回滚，这里只处理投递阶段的失败。
  *
- * 重试：投递失败记 FAILED（保留失败次数 attempts 与原因 last_error），每次投递先按失败次数从少到多
+ * 重试：投递失败记 FAILED（保留失败次数 attempts 与原因 last_error），独立服务定时投递，兼容模式在提交或读取时投递。每次投递先按失败次数从少到多
  * （同次数按登记时间）取一批 FAILED 记录重试，再取一批 PENDING 记录投递。失败记录不会因次数耗尽被永久丢弃
  * （课程规模不做退避队列），通知模块或 notifications 表恢复后会继续补投；已 SENT 的记录不会再投递。
  */
@@ -28,6 +28,14 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class NotificationDelivery {
     private static final Logger log = LoggerFactory.getLogger(NotificationDelivery.class);
     static final int BATCH = 20;
+
+    // 单独运行旧版启动命令时兼容进程内投递。分布式部署的 API 只登记事件。
+    @org.springframework.beans.factory.annotation.Value("${NOTIFICATION_MODE:embedded}")
+    private String mode;
+
+    boolean external() {
+        return "external".equals(mode);
+    }
 
     final Store db;
     final TransactionTemplate requiresNew;
@@ -78,6 +86,7 @@ public class NotificationDelivery {
      * 使持续失败的少数记录不会长期占住批次、遮挡其他可补投记录；不设次数上限，不做永久丢弃。
      */
     public void deliverPending() {
+        if (external()) return;
         List<Map<String, Object>> rows = db.list(
                 "select id from notification_outbox where status='FAILED' order by attempts,created_at,id limit " + BATCH,
                 p());

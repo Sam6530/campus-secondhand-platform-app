@@ -4,3 +4,6 @@
 .runtime
 .npm-cache
 frontend/dist
+.run
+**/.env
+**/.env.local
